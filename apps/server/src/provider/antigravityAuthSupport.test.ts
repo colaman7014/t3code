@@ -800,6 +800,45 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  // [fork:privacy-hardening] Verify orchestrator settings are inherited from userHome/.gemini/antigravity-cli/settings.json.
+  it.effect("inherits orchestrator planner and executor settings from user agy settings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = yield* fs.makeTempDirectoryScoped();
+      const userCliDir = path.join(userHome, ".gemini", "antigravity-cli");
+      yield* fs.makeDirectory(userCliDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(userCliDir, "settings.json"),
+        JSON.stringify({
+          orchestrator: {
+            planner: "Gemini 4 Neon (Medium)",
+            executor: "Gemini 4 Hydrogen (Medium)",
+          },
+        }),
+      );
+      const profile = yield* prepareAntigravityProfile({
+        profileDirectory: temporaryDirectory,
+        userHome,
+      });
+      const settingsPath = path.join(profile.acpDirectory, "settings.json");
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+        auth: { type: "oauth-personal" },
+        orchestrator: {
+          planner: "Gemini 4 Neon (Medium)",
+          executor: "Gemini 4 Hydrogen (Medium)",
+        },
+      });
+
+      yield* fs.writeFileString(path.join(userCliDir, "settings.json"), "{not-valid-json");
+      yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory, userHome });
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+        auth: { type: "oauth-personal" },
+      });
+    }),
+  );
+
   const preflightHelper = (exitDelay: Effect.Effect<void>) => {
     const spawns = { count: 0 };
     const started = Deferred.makeUnsafe<void>();

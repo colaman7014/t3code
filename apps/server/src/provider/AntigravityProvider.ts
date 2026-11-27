@@ -245,7 +245,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ...buildServerProvider({
       presentation: {
         displayName: "Antigravity",
-        showInteractionModeToggle: false,
+        // [fork:privacy-hardening] Enable Chat/Plan toggle since agy acp 1.5+ natively advertises plan mode.
+        showInteractionModeToggle: true,
         supportedRuntimeModes: options.rememberedRuntimeModes ?? RUNTIME_MODES_WITHOUT_AUTO,
       },
       enabled: settings.enabled,

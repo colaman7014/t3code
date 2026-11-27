@@ -39,6 +39,16 @@ const maxStdoutLineBytes = 16 * 1024 * 1024;
 const authPrefixBytes = new TextEncoder().encode(ANTIGRAVITY_AUTH_STDOUT_PREFIX);
 const decodeUrl = Schema.decodeUnknownEffect(Schema.URLFromString);
 const decodeBrowserHelperUrl = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
+const AntigravityOrchestratorSettings = Schema.Struct({
+  planner: Schema.optional(Schema.String),
+  executor: Schema.optional(Schema.String),
+});
+const UserAntigravitySettingsFile = Schema.Struct({
+  orchestrator: Schema.optional(AntigravityOrchestratorSettings),
+});
+const decodeUserAntigravitySettings = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(UserAntigravitySettingsFile),
+);
 const ProfileSettingsFile = Schema.Struct({
   auth: Schema.Struct({ type: Schema.String }),
   gcp: Schema.optional(
@@ -47,6 +57,7 @@ const ProfileSettingsFile = Schema.Struct({
       location: Schema.optional(Schema.String),
     }),
   ),
+  orchestrator: Schema.optional(AntigravityOrchestratorSettings),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -143,7 +154,31 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+// [fork:privacy-hardening] Inherit orchestrator (planner/executor) settings from the user's agy CLI config.
+const readUserAntigravityOrchestratorSettings = Effect.fn(
+  "readUserAntigravityOrchestratorSettings",
+)(function* (userHome: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const settingsPath = path.join(userHome, ".gemini", "antigravity-cli", "settings.json");
+  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.catchCause(() => Effect.void));
+  if (typeof raw !== "string") return undefined;
+  const parsed = yield* decodeUserAntigravitySettings(raw).pipe(
+    Effect.catchCause(() => Effect.void),
+  );
+  const planner = parsed?.orchestrator?.planner?.trim();
+  const executor = parsed?.orchestrator?.executor?.trim();
+  const orchestrator = {
+    ...(planner ? { planner } : {}),
+    ...(executor ? { executor } : {}),
+  };
+  return Object.keys(orchestrator).length > 0 ? orchestrator : undefined;
+});
+
+function antigravityProfileSettings(
+  auth: AntigravityAuthConfig,
+  orchestrator?: typeof AntigravityOrchestratorSettings.Type,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
@@ -151,6 +186,7 @@ function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   return `${encodeProfileSettings({
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
+    ...(orchestrator ? { orchestrator } : {}),
   })}\n`;
 }
 
@@ -530,8 +566,12 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
+  const orchestrator = yield* readUserAntigravityOrchestratorSettings(userHome);
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(
+      path.join(acpDirectory, "settings.json"),
+      antigravityProfileSettings(auth, orchestrator),
+    )
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),
