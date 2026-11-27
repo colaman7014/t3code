@@ -71,7 +71,10 @@ import {
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
-import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
+import {
+  ANTIGRAVITY_CLI_USAGE_ARGS,
+  makeAntigravityUsageProbe,
+} from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -143,7 +146,8 @@ export const AntigravityDriver: ProviderDriver<
     const digest = yield* Digest.Digest;
     const random = yield* SecureRandom.SecureRandom;
     const fileSystem = yield* FileSystem.FileSystem;
-    const httpClient = yield* HttpClient.HttpClient;
+    // [fork:privacy-hardening] Keep HttpClient in layer requirements for upstream signature compatibility; unused by /usage probe.
+    const _httpClient = yield* HttpClient.HttpClient;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
@@ -164,8 +168,9 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const hostPlatform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
+      hostPlatform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
@@ -576,15 +581,69 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    const usage = yield* makeAntigravityUsageProbe({
-      profileDirectory,
-      authMethod: auth.authMethod,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(Digest.Digest, digest),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+    // [fork:privacy-hardening] Probe Antigravity quota via `agy -p /usage --output-format json` instead of reading local tokens/keyring or calling v1internal directly.
+    const runUsageCommand = Effect.scoped(
+      Effect.gen(function* () {
+        const executable = yield* installation.resolve(settings.binaryPath, processEnvironment);
+        const usageCwd = yield* fileSystem
+          .makeTempDirectoryScoped({ prefix: "t3-antigravity-usage-" })
+          .pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+        yield* fileSystem.makeDirectory(directories.runtimeTemp, { recursive: true });
+        const runtimeTempDirectory = yield* Effect.acquireRelease(
+          fileSystem.makeTempDirectory({ directory: directories.runtimeTemp, prefix: "usage-" }),
+          (directory) => fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
+        );
+        const acpDirectory = path.join(profileDirectory, "antigravity-acp");
+        const spawnInput = buildAntigravityAcpSpawnInput({
+          installation: executable,
+          profile: {
+            platform: hostPlatform,
+            geminiHome: profileDirectory,
+            acpDirectory,
+            tokenPath: path.join(acpDirectory, "acp_token.json"),
+            tempDirectory: directories.runtimeTemp,
+            browserCommand: "",
+          },
+          cwd: usageCwd,
+          baseEnv: processEnvironment,
+          auth,
+          runtimeTempDirectory,
+        });
+        const child = yield* spawner.spawn(
+          ChildProcess.make(spawnInput.command, [...ANTIGRAVITY_CLI_USAGE_ARGS], {
+            cwd: usageCwd,
+            env: spawnInput.env,
+            extendEnv: false,
+            shell: false,
+            stdin: "ignore",
+          }),
+        );
+        const [stdout, exitCode] = yield* Effect.all(
+          [
+            child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+            child.exitCode,
+            Stream.runDrain(child.stderr).pipe(Effect.ignore),
+          ],
+          { concurrency: "unbounded" },
+        );
+        if (Number(exitCode) !== 0) {
+          return yield* new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: `agy /usage exited with code ${exitCode}`,
+          });
+        }
+        return stdout;
+      }),
     );
+
+    const usage = yield* makeAntigravityUsageProbe({
+      authMethod: auth.authMethod,
+      runUsageCommand,
+    });
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,

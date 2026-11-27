@@ -48,34 +48,10 @@ export function isAgentActivityPublishingEnabledValue(value: string | null): boo
  * Mirrors the per-publish gate in AgentAwarenessRelay, so the descriptor
     capability never advertises publishing that the publisher would skip.
  */
+// [fork:privacy-hardening] Hard-disable T3 Connect agent activity publishing capability.
 export const readAgentActivityPublishingActive: (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
-) => Effect.Effect<boolean> = Effect.fn("config.readAgentActivityPublishingActive")(
-  function* (secrets: ServerSecretStore.ServerSecretStore["Service"]) {
-    const readSecretString = (name: string) =>
-      secrets
-        .get(name)
-        .pipe(
-          Effect.map((bytes) =>
-            Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : null,
-          ),
-        );
-    const [enabled, url, environmentCredential] = yield* Effect.all([
-      readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET),
-      readSecretString(RELAY_URL_SECRET),
-      readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-    ]);
-    // Match the publisher, which treats empty strings as unconfigured.
-    return (
-      isAgentActivityPublishingEnabledValue(enabled) &&
-      url !== null &&
-      url !== "" &&
-      environmentCredential !== null &&
-      environmentCredential !== ""
-    );
-  },
-  Effect.orElseSucceed(() => false),
-);
+) => Effect.Effect<boolean> = (_secrets) => Effect.succeed(false);
 
 const readSecretString = (name: string) =>
   ServerSecretStore.ServerSecretStore.pipe(
@@ -86,14 +62,11 @@ const readSecretString = (name: string) =>
     Effect.orElseSucceed(() => null),
   );
 
-export const readRelayConnection = Effect.all([
-  readSecretString(RELAY_URL_SECRET),
-  readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-]).pipe(
-  Effect.map(([url, environmentCredential]) =>
-    url && environmentCredential ? { url, environmentCredential } : null,
-  ),
-);
+// [fork:privacy-hardening] Hard-disable T3 Connect relay connection credentials.
+export const readRelayConnection: Effect.Effect<{
+  readonly url: string;
+  readonly environmentCredential: string;
+} | null> = Effect.succeed(null);
 
 export const readHoldWebhooksWhileOffline = readSecretString(
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,

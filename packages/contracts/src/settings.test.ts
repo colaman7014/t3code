@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { DEFAULT_RUNTIME_MODE } from "./providerPolicy.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -553,5 +554,16 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+// [fork:privacy-hardening] Assert privacy-hardened defaults in contracts.
+describe("privacy-hardened defaults", () => {
+  it("disables provider update checks and defaults runtime mode to approval-required", () => {
+    expect(DEFAULT_RUNTIME_MODE).toBe("approval-required");
+    expect(DEFAULT_SERVER_SETTINGS.defaultRuntimeMode).toBe("approval-required");
+    expect(DEFAULT_SERVER_SETTINGS.enableProviderUpdateChecks).toBe(false);
+    expect(decodeServerSettings({}).defaultRuntimeMode).toBe("approval-required");
+    expect(decodeServerSettings({}).enableProviderUpdateChecks).toBe(false);
   });
 });

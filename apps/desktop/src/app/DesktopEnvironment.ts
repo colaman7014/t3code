@@ -106,7 +106,9 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    // [fork:privacy-hardening] Display "T3 Code (Cola Beta)" for Beta builds to distinguish this fork.
+    displayName:
+      stageLabel === "Beta" ? `${APP_BASE_NAME} (Cola Beta)` : `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 

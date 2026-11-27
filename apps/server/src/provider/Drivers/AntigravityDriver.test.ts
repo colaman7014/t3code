@@ -104,6 +104,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        // [fork:privacy-hardening] Mock `agy -p /usage --output-format json` for quota probe tests.
+        'if [ "$1" = "-p" ] && [ "$2" = "/usage" ]; then printf \'%s\\n\' \'{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.8,"reset_time":"2026-11-25T10:00:00Z"}]}]}}}\'; exit 0; fi',
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -336,7 +338,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           { binaryPath: "", path: h.instancePath },
           { binaryPath: "", path: h.instancePath },
         ]);
-        const agentLaunches = h.launches.filter((launch) => launch.tempDirectory !== undefined);
+        // [fork:privacy-hardening] Exclude `agy -p /usage` quota probe launches when asserting ACP launches.
+        const agentLaunches = h.launches.filter(
+          (launch) => launch.tempDirectory !== undefined && launch.args[0] === "acp",
+        );
         expect(agentLaunches.map((launch) => launch.command)).toEqual([
           h.first.executablePath,
           h.second.executablePath,
@@ -441,7 +446,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
-          expect(h.launches.at(-1)?.args).toEqual([
+          // [fork:privacy-hardening] Check the last ACP launch rather than a concurrent `agy -p /usage` probe.
+          expect(h.launches.filter((launch) => launch.args[0] === "acp").at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
@@ -512,8 +518,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
 
         // Gemini Enterprise can strip the native MCP servers, and the documented `acp-mcp-call`
         // fallback reads these from the shell.
+        // [fork:privacy-hardening] Exclude `agy -p /usage` quota probe launches when asserting ACP launches.
         const agentLaunches = h.launches.filter(
-          (launch) => launch.command === h.first.executablePath,
+          (launch) => launch.command === h.first.executablePath && launch.args[0] === "acp",
         );
         expect(agentLaunches).toHaveLength(2);
         expect(agentLaunches[1]?.environment).toMatchObject({
