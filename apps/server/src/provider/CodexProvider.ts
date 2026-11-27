@@ -787,21 +787,14 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
       ).pipe(
         Effect.catch(() => Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined))),
         Effect.flatMap((config) => {
-          // Only a confirmed native route may probe or publish the login's quota.
-          const nativeUsage =
-            !input.skipNativeUsage &&
-            config !== undefined &&
-            codexRoutesSpendNativeQuota(accountResponse, config.config);
-          const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> = nativeUsage
-            ? readCodexRateLimits(client, deadlineMs)
-            : Effect.undefined;
-          return readUsage.pipe(
-            Effect.map((rateLimits) => ({
-              config: config?.config,
-              nativeUsage,
-              rateLimits,
-            })),
-          );
+          // [fork:privacy-hardening] Disable account/rateLimits/read probing in this fork.
+          void readCodexRateLimits;
+          void codexRoutesSpendNativeQuota;
+          return Effect.succeed({
+            config: config?.config,
+            nativeUsage: false,
+            rateLimits: undefined as CodexRateLimitsProbe | undefined,
+          });
         }),
       ),
     ],
@@ -1130,23 +1123,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
           : undefined,
       );
-  // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
-  const usageLimits =
-    !snapshot.nativeUsage && !accountStatus.message
-      ? makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })
-      : snapshot.rateLimits === undefined || "failure" in snapshot.rateLimits
-        ? makeUnavailableUsageLimits({
-            checkedAt,
-            reason: "probeFailed",
-            ...(accountStatus.message ? { message: accountStatus.message } : {}),
-            ...(snapshot.rateLimits ? { message: snapshot.rateLimits.failure } : {}),
-          })
-        : codexRateLimitsToLimits({
-            snapshot: snapshot.rateLimits.snapshot,
-            rateLimitsByLimitId: snapshot.rateLimits.rateLimitsByLimitId,
-            resetCredits: snapshot.rateLimits.resetCredits,
-            checkedAt,
-          });
+  // [fork:privacy-hardening] Omit usageLimits probing in this fork.
+  void managedAuth;
+  void makeUnavailableUsageLimits;
+  void codexRateLimitsToLimits;
 
   return buildServerProvider({
     presentation: CODEX_PRESENTATION,
@@ -1184,7 +1164,6 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         : snapshot.models === undefined
           ? { message: "Codex did not return its model catalog in time." }
           : {}),
-      ...(managedAuth ? {} : { usageLimits }),
     },
   });
 });

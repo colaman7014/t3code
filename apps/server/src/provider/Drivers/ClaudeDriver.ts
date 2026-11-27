@@ -260,10 +260,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       {
         capacity: 1,
         timeToLive: (exit) =>
-          // Only fresh usage earns the TTL; failures, fallbacks and usage-less probes retry.
-          Exit.isSuccess(exit) &&
-          exit.value._tag === "fresh" &&
-          exit.value.capabilities.usage !== undefined
+          // [fork:privacy-hardening] Usage probing is disabled; fresh capabilities probes earn the full TTL.
+          Exit.isSuccess(exit) && exit.value._tag === "fresh"
             ? CAPABILITIES_PROBE_TTL
             : Duration.zero,
       },

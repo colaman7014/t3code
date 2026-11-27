@@ -159,46 +159,16 @@ const readGrokCredential = Effect.fn("readGrokCredential")(function* (
 });
 
 export const readGrokAccount = Effect.fn("readGrokAccount")(function* (
-  environment: NodeJS.ProcessEnv = process.env,
+  _environment: NodeJS.ProcessEnv = process.env,
 ) {
+  // [fork:privacy-hardening] Disable Grok usage endpoint probing and credential reads.
+  void readGrokCredential;
+  void HttpClient;
+  void HttpClientRequest;
+  void HttpClientResponse;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const probeFailed = makeUnavailableUsageLimits({
-    checkedAt,
-    reason: "probeFailed",
-    message: "Grok could not read usage limits.",
-  });
-  const credential = yield* Effect.option(
-    readGrokCredential(environment).pipe(Effect.timeout("10 seconds")),
-  );
-  if (Option.isNone(credential)) return { email: undefined, usageLimits: probeFailed };
-  const email = credential.value?.email?.trim() || undefined;
-  const token = credential.value?.key?.trim();
-  if (!token) {
-    return { email, usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }) };
-  }
-  const usageLimits = yield* Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.get(GROK_USAGE_URL).pipe(HttpClientRequest.bearerToken(token)),
-    );
-    if (response.status === 403) {
-      const { error } = yield* HttpClientResponse.schemaBodyJson(GrokErrorResponse)(response);
-      // xAI refuses Grok Build while the account's privacy setting is a legacy mode.
-      if (error.includes("WKE=privacy-mode:")) {
-        return makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "probeFailed",
-          message: "Switch your xAI account to Privacy Mode to show Grok usage limits.",
-        });
-      }
-    }
-    const body = yield* HttpClientResponse.schemaBodyJson(GrokUsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
-    );
-    return grokUsageResponseToLimits(body, checkedAt);
-  }).pipe(
-    Effect.timeout("10 seconds"),
-    Effect.orElseSucceed(() => probeFailed),
-  );
-  return { email, usageLimits };
+  return {
+    email: undefined as string | undefined,
+    usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
+  };
 });

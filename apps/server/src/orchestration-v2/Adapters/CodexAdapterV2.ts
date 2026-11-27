@@ -5392,25 +5392,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie),
         );
 
-        // A run's first request can 429 before Codex pushes a codex snapshot.
-        const readUsageLimitReset = Effect.gen(function* () {
-          const sent = yield* Ref.get(rateLimitSnapshot);
-          const response = yield* client
-            .request("account/rateLimits/read", null)
-            .pipe(Effect.timeout("10 seconds"));
-          const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
-          // A notification that landed during the read is newer than it.
-          yield* Ref.update(rateLimitSnapshot, (current) =>
-            current === sent ? mergeCodexRateLimits(current, read) : current,
-          );
-        }).pipe(
-          // The terminal waits on this read, so no failure may skip it; interruption ends both.
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterrupts(cause),
-            (cause) =>
-              Effect.logWarning("orchestration-v2.codex-usage-limit-reset-read-failed", { cause }),
-          ),
-        );
+        // [fork:privacy-hardening] Disable account/rateLimits/read fallback on 429 in this fork.
+        const readUsageLimitReset = Effect.void;
+        void mergeCodexRateLimits;
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {

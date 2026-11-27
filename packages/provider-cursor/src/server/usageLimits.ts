@@ -63,52 +63,15 @@ export function cursorUsageResponseToLimits(
 }
 
 export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function* (
-  settings: Pick<CursorSettings, "apiEndpoint">,
-  environment: NodeJS.ProcessEnv = process.env,
+  _settings: Pick<CursorSettings, "apiEndpoint">,
+  _environment: NodeJS.ProcessEnv = process.env,
 ) {
+  // [fork:privacy-hardening] Disable Cursor GetCurrentPeriodUsage API probing.
+  void DEFAULT_CURSOR_API_ENDPOINT;
+  void exchangeCursorApiKey;
+  void HttpClient;
+  void HttpClientRequest;
+  void HttpClientResponse;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  return yield* Effect.gen(function* () {
-    const endpoint = (
-      settings.apiEndpoint?.trim() ||
-      environment.CURSOR_API_ENDPOINT?.trim() ||
-      DEFAULT_CURSOR_API_ENDPOINT
-    ).replace(/\/$/, "");
-    let token = environment.CURSOR_AUTH_TOKEN?.trim();
-    const apiKey = environment.CURSOR_API_KEY?.trim();
-    if (!token && apiKey) {
-      if (endpoint !== DEFAULT_CURSOR_API_ENDPOINT) {
-        return makeUnavailableUsageLimits({
-          checkedAt,
-          reason: "unsupported",
-          message: "Cursor usage for an API key requires the default Cursor endpoint.",
-        });
-      }
-      token = yield* exchangeCursorApiKey(apiKey);
-    }
-    if (!token) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`).pipe(
-        HttpClientRequest.bearerToken(token),
-        HttpClientRequest.setHeaders({
-          "connect-protocol-version": "1",
-          "x-cursor-client-type": "cli",
-        }),
-        HttpClientRequest.bodyJsonUnsafe({}),
-      ),
-    );
-    const body = yield* HttpClientResponse.schemaBodyJson(CursorUsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
-    );
-    return cursorUsageResponseToLimits(body, checkedAt);
-  }).pipe(
-    Effect.timeout("10 seconds"),
-    Effect.orElseSucceed(() =>
-      makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: "Cursor could not read usage limits.",
-      }),
-    ),
-  );
+  return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
 });

@@ -87,6 +87,20 @@
 ### WP7：移除本機 Token / Keyring 讀取與 `v1internal` UA 偽裝（已由上游原生移除）
 - **現況**：上游於同步至 `1bd40a64` 前已原生刪除 `apps/server/src/provider/antigravityUsageLimits.ts`，並將 `probeUsage` / `clearUsage` 自 `AntigravityDriver.ts` 與 `AntigravityProvider.ts` 移除，不再讀取 `acp_token.json`、`@napi-rs/keyring`、Windows `CredReadW` 或偽裝 `antigravity/hub/2.24.0` UA 呼叫 `v1internal` 端點，因此 WP7 不再需要額外維護 fork patch。
 
+### WP8：徹底停用所有使用量與額度檢查功能（降低被封鎖風險）
+- **目標**：移除或 stub 所有向 Provider API / SDK / 本機憑證探測剩餘額度（quota / rate limits）與使用量彙整的功能，並隱藏 Web UI 入口。
+- **Provider 層停用項目**：
+  - **Claude**：`apps/server/src/provider/ClaudeProvider.ts` 跳過 `q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET` 且不附帶 `usageLimits`；`apps/server/src/provider/Drivers/ClaudeDriver.ts` 調整 `capabilitiesProbeCache` TTL 不再因缺少 `usage` 而重複探測；`apps/server/src/provider/claudeResetCredits.ts` 的 `readClaudeResetCredits` / `consumeClaudeResetCredit` 改為 no-op（不再讀取 `~/.claude/.credentials.json` 或呼叫 `https://api.anthropic.com/api/oauth/usage` / `reset_rate_limits`）。
+  - **Codex**：`apps/server/src/provider/CodexProvider.ts` 停用 `account/rateLimits/read`（`readCodexRateLimits`）並省略 `usageLimits`。
+  - **Cursor**：`packages/provider-cursor/src/server/usageLimits.ts` 的 `readCursorUsageLimits` 直接回傳 `unsupported`（不呼叫 `GetCurrentPeriodUsage`）；`packages/provider-cursor/src/server/CursorUsageAccounts.ts` stub 為空掃描。
+  - **Grok**：`packages/provider-grok/src/server/usageLimits.ts` 的 `readGrokAccount` 直接回傳 `unsupported`（不讀取憑證或呼叫 `GROK_USAGE_URL`）。
+  - **OpenCode**：`packages/provider-opencode/src/server/usageLimits.ts`（`readOpenCodeGoUsageLimits`）與 `packages/provider-opencode/src/server/v2/usageLimits.ts`（`readServerUsageLimits`）直接回傳 `unsupported`。
+- **Server 集中式使用量服務 Stub**：
+  - `apps/server/src/usage/UsageService.ts`：回傳空的 `UsageSummary` 與 `unavailable` pricing，不掃描 transcript、不呼叫 `CursorUsageAccounts`、不抓取 `raw.githubusercontent.com/BerriAI/litellm/...`。
+  - `apps/server/src/usage/UsageLimitSources.ts`：回傳空陣列與 no-op `refresh`，不啟動背景輪詢或外部 HTTP 請求。
+- **Web UI 入口隱藏**：
+  - 隱藏 `apps/web/src/components/sidebar/SidebarChrome.tsx` 的 Usage 側邊欄按鈕、`apps/web/src/components/CommandPalette.tsx` 的 `"Open usage"` 指令、`apps/web/src/shortcuts/commandPaletteCommands.ts` 的 `usage.open` 快捷鍵導向，以及 `apps/web/src/components/settings/ProviderSettingsPanel.tsx` 的 `<UsageProviderSettings />`。
+
 ---
 
 ## 3. 驗證與測試驗收標準（Acceptance Criteria）
@@ -115,7 +129,7 @@
 ## 4. 未來同步上游（Upstream Sync）維護清單
 
 日後執行 `git fetch upstream && git merge upstream/main` 後，請務必重新檢查：
-1. `git grep -E "ingest\.t3\.codes|axiom\.co|posthog|relay\.t3\.codes|auth\.json|raw\.githubusercontent\.com|v1internal|antigravity/hub"`
+1. `git grep -E "ingest\.t3\.codes|axiom\.co|posthog|relay\.t3\.codes|auth\.json|raw\.githubusercontent\.com|v1internal|antigravity/hub|usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET|/api/oauth/usage|account/rateLimits/read|GetCurrentPeriodUsage|BerriAI/litellm|/api/experimental/usage/limits"`
 2. 確認 `apps/server/src/telemetry/` 沒有新增獨立於 `AnalyticsService` 的 HTTP 上報模組。
 3. 確認 `apps/server/src/provider/antigravityUsageLimits.ts` 維持透過本機 `agy -p /usage` 查詢，未還原為讀取本機憑證或呼叫 `v1internal`。
 4. 重新跑完第 3 節的測試清單，並在初次執行時搭配防火牆或 `/etc/hosts` 封鎖 `ingest.t3.codes`、`api.axiom.co`、`relay.t3.codes` 進行雙重防護。

@@ -102,109 +102,23 @@ describe("Cursor usage limits", () => {
     ).toEqual([{ id: "totalPercentUsed", kind: "monthly", label: "Overall", usedPercent: 100 }]);
   });
 
-  it.effect("requires explicit credentials and accepts an auth token", () =>
+  // [fork:privacy-hardening] Assert readCursorUsageLimits never sends HTTP requests and returns unsupported.
+  it.effect("returns unsupported without making HTTP requests even when credentials are present", () =>
     Effect.gen(function* () {
-      for (const token of [undefined, "explicit-token"]) {
-        const limits = yield* readCursorUsageLimits(
-          { apiEndpoint: "" },
-          token ? { CURSOR_AUTH_TOKEN: token } : {},
-        ).pipe(
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) => {
-              expect(token).toBe("explicit-token");
-              expect(request.headers.authorization).toBe("Bearer explicit-token");
-              return Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({ planUsage: { totalPercentUsed: 10 } }),
-                ),
-              );
-            }),
-          ),
-        );
-        if (token) expect(limits.windows[0]?.usedPercent).toBe(10);
-        else expect(limits.unavailable?.reason).toBe("unsupported");
-      }
-    }),
-  );
-
-  it.effect("reports failed requests without exposing credentials or response bodies", () =>
-    Effect.gen(function* () {
-      const limits = yield* readCursorUsageLimits(
-        { apiEndpoint: "" },
-        { CURSOR_AUTH_TOKEN: "private-token" },
-      ).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                new Response("private response", { status: 401 }),
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(limits.unavailable).toEqual({
-        reason: "probeFailed",
-        message: "Cursor could not read usage limits.",
-      });
-    }),
-  );
-
-  it.effect("exchanges an API key to read its account limits", () =>
-    Effect.gen(function* () {
-      const requests: Array<readonly [string, string | undefined]> = [];
-      const limits = yield* readCursorUsageLimits(
-        { apiEndpoint: "" },
+      for (const environment of [
+        {},
+        { CURSOR_AUTH_TOKEN: "explicit-token" },
         { CURSOR_API_KEY: "api-key" },
-      ).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => {
-            requests.push([request.url, request.headers.authorization]);
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json(
-                  request.url.endsWith("/auth/exchange_user_api_key")
-                    ? { accessToken: "api-key-access-token" }
-                    : { planUsage: { totalPercentUsed: 37 } },
-                ),
-              ),
-            );
-          }),
-        ),
-      );
-      expect(requests).toEqual([
-        ["https://api2.cursor.sh/auth/exchange_user_api_key", "Bearer api-key"],
-        [
-          "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
-          "Bearer api-key-access-token",
-        ],
-      ]);
-      expect(limits.windows[0]?.usedPercent).toBe(37);
-    }),
-  );
-
-  it.effect("does not send an API key to a custom endpoint", () =>
-    Effect.gen(function* () {
-      for (const [apiEndpoint, environment] of [
-        ["http://localhost:3000", { CURSOR_API_KEY: "api-key" }],
-        ["", { CURSOR_API_ENDPOINT: "http://localhost:3000", CURSOR_API_KEY: "api-key" }],
-        ["", { CURSOR_API_ENDPOINT: "https://cursor-proxy.example", CURSOR_API_KEY: "api-key" }],
-        ["https://cursor-proxy.example", { CURSOR_API_KEY: "api-key" }],
+        { CURSOR_API_ENDPOINT: "https://cursor-proxy.example", CURSOR_API_KEY: "api-key" },
       ] as const) {
-        const limits = yield* readCursorUsageLimits({ apiEndpoint }, environment).pipe(
+        const limits = yield* readCursorUsageLimits({ apiEndpoint: "" }, environment).pipe(
           Effect.provideService(
             HttpClient.HttpClient,
-            HttpClient.make(() => Effect.die("must not send an API key to a proxy")),
+            HttpClient.make(() => Effect.die("must not send a Cursor usage request")),
           ),
         );
-        expect(limits.unavailable?.reason).toBe("unsupported");
-        expect(limits.unavailable?.message).toContain("default Cursor endpoint");
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable).toEqual({ reason: "unsupported" });
       }
     }),
   );

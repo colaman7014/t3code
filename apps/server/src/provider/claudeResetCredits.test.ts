@@ -130,132 +130,30 @@ describe("claudeResetCreditsToContract", () => {
 });
 
 effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
-  it.effect("reads the grants with the CLI's request", () =>
+  it.effect("never sends HTTP requests when reset credit reading or consumption is disabled", () =>
     Effect.gen(function* () {
-      const { configDir } = yield* writeLogin;
-      const client = HttpClient.make((request) => {
-        expect(request.method).toBe("GET");
-        expect(request.url).toBe("https://api.anthropic.com/api/oauth/usage");
-        expect(UrlParams.toString(request.urlParams)).toBe("cedar_ember=1&skip_spend=1");
-        expect(request.headers.authorization).toBe("Bearer oauth-token");
-        expect(request.headers["anthropic-beta"]).toBe("oauth-2025-04-20");
-        expect(request.headers["user-agent"]).toBe("claude-cli/2.1.0 (external, cli)");
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] },
-            }),
-          ),
-        );
-      });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HttpClient.HttpClient, client),
-      );
-      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
-    }),
-  );
-
-  it.effect("reads nothing from keychain logins or failed requests", () =>
-    Effect.gen(function* () {
-      const { configDir } = yield* writeLogin;
+      const { configDir, accountConfigPath } = yield* writeLogin;
       const darwin = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HttpClient.HttpClient, refuseRequests),
       );
-      const limited = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const linux = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HttpClient.HttpClient, respond(429, {})),
+        Effect.provideService(HttpClient.HttpClient, refuseRequests),
       );
-      expect([darwin, limited]).toEqual([undefined, undefined]);
-    }),
-  );
-});
-
-const ClaimBody = Schema.fromJsonString(
-  Schema.Struct({ program: Schema.String, grant_id: Schema.String, request_id: Schema.String }),
-);
-const decodeClaimBody = Schema.decodeEffect(ClaimBody);
-
-const consume = (client: HttpClient.HttpClient, ids = { grantId: "grant_a", requestId: "r-1" }) =>
-  Effect.gen(function* () {
-    const login = yield* writeLogin;
-    return yield* ClaudeResetCredits.consumeClaudeResetCredit({
-      ...login,
-      version: "2.1.0",
-      ...ids,
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HttpClient.HttpClient, client),
-      Effect.result,
-    );
-  });
-
-effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
-  it.effect("claims the grant for the organization", () =>
-    Effect.gen(function* () {
-      const client = HttpClient.make((request) =>
-        Effect.gen(function* () {
-          expect(request.method).toBe("POST");
-          expect(request.url).toBe(
-            "https://api.anthropic.com/api/organizations/org-1/reset_rate_limits",
-          );
-          expect(request.headers.authorization).toBe("Bearer oauth-token");
-          const body =
-            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-          expect(yield* decodeClaimBody(body)).toEqual({
-            program: "cedar_ember",
-            grant_id: "grant_a",
-            request_id: "r-1",
-          });
-          return HttpClientResponse.fromWeb(request, Response.json({ result: "reset" }));
-        }).pipe(Effect.orDie),
+      expect([darwin, linux]).toEqual([undefined, undefined]);
+      const consumed = yield* ClaudeResetCredits.consumeClaudeResetCredit({
+        configDir,
+        accountConfigPath,
+        version: "2.1.0",
+        grantId: "grant_a",
+        requestId: "r-1",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HttpClient.HttpClient, refuseRequests),
+        Effect.result,
       );
-      expect(yield* consume(client)).toMatchObject({ _tag: "Success", success: "reset" });
-    }),
-  );
-
-  it.effect("maps each answer to an outcome or a failure", () =>
-    Effect.gen(function* () {
-      for (const [result, outcome] of [
-        ["not_limited", "nothingToReset"],
-        ["already_used", "alreadyRedeemed"],
-        ["ineligible", "noCredit"],
-      ] as const) {
-        expect(yield* consume(respond(200, { result }))).toMatchObject({ success: outcome });
-      }
-      for (const client of [
-        respond(200, { result: "cooldown" }),
-        respond(429, {}),
-        respond(401, {}),
-      ]) {
-        const result = yield* consume(client);
-        expect(result).toMatchObject({ _tag: "Failure" });
-        if (result._tag === "Failure") {
-          expect(ClaudeResetCredits.isSettledClaudeResetCreditFailure(result.failure)).toBe(true);
-        }
-      }
-      for (const client of [respond(500, {}), respond(200, { result: "unavailable" })]) {
-        const unanswered = yield* consume(client);
-        expect(unanswered).toMatchObject({ _tag: "Failure" });
-        if (unanswered._tag === "Failure") {
-          expect(ClaudeResetCredits.isSettledClaudeResetCreditFailure(unanswered.failure)).toBe(
-            false,
-          );
-        }
-      }
-    }),
-  );
-
-  it.effect("refuses malformed ids without sending anything", () =>
-    Effect.gen(function* () {
-      for (const ids of [
-        { grantId: "Bad Grant", requestId: "r-1" },
-        { grantId: "grant_a", requestId: "has space" },
-      ]) {
-        expect(yield* consume(refuseRequests, ids)).toMatchObject({ _tag: "Failure" });
-      }
+      expect(consumed).toMatchObject({ _tag: "Failure" });
     }),
   );
 });

@@ -299,11 +299,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt("Usage")}
-            onClick={handleUsageClick}
-          />
+          {/* [fork:privacy-hardening] Hide Usage sidebar entry point when usage checking is disabled. */}
+          {void handleUsageClick}
+          {void ChartNoAxesColumnIcon}
         </>
       )}
       <SidebarThreadUndoNotice />
