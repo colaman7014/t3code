@@ -342,6 +342,10 @@ export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>
     return value !== undefined && value !== "" && value !== "false" && value !== "0";
   });
 
+/** The cross-tool `DO_NOT_TRACK=1` convention turns off product analytics and relay tracing. */
+export const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
+  T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
+
 // [fork:privacy-hardening] Hard-disable T3 Relay tracing; user-configured local OTLP endpoints remain enabled.
 export const isRelayTracingEnabled = (_env: Readonly<Record<string, string | undefined>>) => false;
 

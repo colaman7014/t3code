@@ -401,8 +401,10 @@ describe("isCiEnvironment", () => {
 
 // [fork:privacy-hardening] Assert isRelayTracingEnabled is always false regardless of env overrides.
 describe("isRelayTracingEnabled", () => {
-  it("always returns false regardless of SDK or telemetry overrides", () => {
+  it("always returns false regardless of SDK, DO_NOT_TRACK, or telemetry overrides", () => {
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({}));
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "1" }));
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "0" }));
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "true" }));
     assert.isFalse(
       OtelEnvironment.isRelayTracingEnabled({

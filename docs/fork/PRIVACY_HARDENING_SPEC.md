@@ -1,7 +1,7 @@
 # T3 Code Privacy-Hardened Local Fork — 需求與實作規格文件
 
 - **上游來源**：`https://github.com/pingdotgg/t3code` (MIT License)
-- **基準 Commit**：`c8014ad5`
+- **基準 Commit**：`1bd40a64` (Desktop `0.1.13`)
 - **目標分支**：`fork/privacy-hardening`
 - **適用情境**：純本機 / 單機多代理調度控制面板（不使用 T3 Connect 雲端中繼、不使用手機端 App 與推播）。
 
@@ -84,13 +84,8 @@
 - **目標檔案**：`apps/desktop/src/updates/DesktopUpdates.ts`
   - 在 `getAutoUpdateDisabledReason` 最上方直接回傳 `"Automatic updates are disabled in this privacy-hardened fork."`，確保打包後的 Electron 應用程式不會向 GitHub Releases 檢查或下載官方更新。
 
-### WP7：改用 `agy -p /usage` 查詢 Antigravity 額度（移除本機 Token / Keyring 讀取與 `v1internal` UA 偽裝）
-- **目標檔案 1**：`apps/server/src/provider/antigravityUsageLimits.ts`
-  - 移除 `acp_token.json`、`antigravity-oauth-token`、`@napi-rs/keyring` 與 Windows `advapi32.dll` `CredReadW` 憑證讀取邏輯。
-  - 移除對 `oauth2.googleapis.com/token`、`www.googleapis.com/oauth2/v2/userinfo` 及偽裝 `antigravity/hub/2.24.0` UA 呼叫 `v1internal:retrieveUserQuotaSummary` / `v1internal:fetchAvailableModels` 的直接 HTTP 請求。
-  - 改由 `parseAntigravityCliUsageOutput` 解析本機 `agy -p /usage --output-format json --print-timeout 15s` 的 JSON 輸出（`command.data.groups[].buckets[]`，並提供純文字表格 fallback）。
-- **目標檔案 2**：`apps/server/src/provider/Drivers/AntigravityDriver.ts`
-  - 透過 `installation.resolve`、`prepareAntigravityProfile` 與 `ChildProcessSpawner` 呼叫 `agy -p /usage --output-format json --print-timeout 15s` 並注入 `makeAntigravityUsageProbe`。
+### WP7：移除本機 Token / Keyring 讀取與 `v1internal` UA 偽裝（已由上游原生移除）
+- **現況**：上游於同步至 `1bd40a64` 前已原生刪除 `apps/server/src/provider/antigravityUsageLimits.ts`，並將 `probeUsage` / `clearUsage` 自 `AntigravityDriver.ts` 與 `AntigravityProvider.ts` 移除，不再讀取 `acp_token.json`、`@napi-rs/keyring`、Windows `CredReadW` 或偽裝 `antigravity/hub/2.24.0` UA 呼叫 `v1internal` 端點，因此 WP7 不再需要額外維護 fork patch。
 
 ---
 
