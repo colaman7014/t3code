@@ -1,7 +1,7 @@
 # T3 Code Privacy-Hardened Local Fork — 需求與實作規格文件
 
 - **上游來源**：`https://github.com/pingdotgg/t3code` (MIT License)
-- **基準 Commit**：`1bd40a64` (Desktop `0.1.13`)
+- **基準 Commit**：`39503152` (Desktop `0.1.13`)
 - **目標分支**：`fork/privacy-hardening`
 - **適用情境**：純本機 / 單機多代理調度控制面板（不使用 T3 Connect 雲端中繼、不使用手機端 App 與推播）。
 

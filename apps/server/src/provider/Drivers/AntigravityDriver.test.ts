@@ -42,6 +42,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
+import { writeProviderStatusCache } from "../providerStatusCache.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -73,6 +74,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+    /** Provider status saved by an earlier server run. */
+    readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
+    readonly pathRuntime?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -111,8 +115,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
-        // [fork:privacy-hardening] Mock `agy -p /usage --output-format json` for quota probe tests.
-        'if [ "$1" = "-p" ] && [ "$2" = "/usage" ]; then printf \'%s\\n\' \'{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.8,"reset_time":"2026-11-25T10:00:00Z"}]}]}}}\'; exit 0; fi',
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -146,7 +148,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
     beforeAcquire: Effect.Effect<void>;
-  } = { selected: first, failResolution: false, beforeAcquire: Effect.void };
+  } = {
+    selected: options.pathRuntime ? { ...first, source: "path", version: null } : first,
+    failResolution: false,
+    beforeAcquire: Effect.void,
+  };
   const acquisitions: Array<{ binaryPath: string | undefined; path: string | undefined }> = [];
   const releases: Array<string | null> = [];
   const launches: Array<{
@@ -159,7 +165,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     forceFileStorage: string | undefined;
     credentialKeys: ReadonlyArray<string>;
     geminiApiKey: string | undefined;
-    tempDirectory: string | undefined;
+    agent: boolean;
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
@@ -224,12 +230,18 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
         geminiApiKey: env("GEMINI_API_KEY"),
-        tempDirectory: agentExecutables.has(command.command) ? env("TMPDIR") : undefined,
+        agent: agentExecutables.has(command.command),
         handle,
       });
       return handle;
     }),
   );
+  if (options.statusCache) {
+    yield* writeProviderStatusCache({
+      filePath: path.join(config.providerStatusCacheDir, `${instanceId}.json`),
+      provider: options.statusCache(instanceId),
+    });
+  }
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
@@ -265,7 +277,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
       if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
-      if (launch.tempDirectory) expect(yield* fs.exists(launch.tempDirectory)).toBe(false);
     }
   });
   return {
@@ -315,6 +326,42 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
+  it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
+    Effect.gen(function* () {
+      const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>
+        ({
+          instanceId,
+          driver: ProviderDriverKind.make("antigravity"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated", type },
+          checkedAt: "2026-11-30T00:00:00.000Z",
+          version: "1.5.20",
+          models: [],
+          slashCommands: [{ name: "compact" }],
+          skills: [],
+        }) satisfies ServerProvider;
+
+      const h = yield* makeHarness({ statusCache: saved, pathRuntime: true });
+      expect(yield* h.instance.snapshot.refresh).toMatchObject({
+        installed: true,
+        version: "1.5.20",
+        slashCommands: [{ name: "compact" }],
+      });
+      expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
+
+      const otherSignIn = yield* makeHarness({
+        statusCache: (instanceId) => saved(instanceId, "gemini-api-key"),
+        pathRuntime: true,
+      });
+      expect(yield* otherSignIn.instance.snapshot.refresh).toMatchObject({
+        version: null,
+        slashCommands: [],
+      });
+    }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "reports an incompatible managed runtime during a health check",
     () =>
@@ -358,10 +405,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           { binaryPath: "", path: h.instancePath },
           { binaryPath: "", path: h.instancePath },
         ]);
-        // [fork:privacy-hardening] Exclude `agy -p /usage` quota probe launches when asserting ACP launches.
-        const agentLaunches = h.launches.filter(
-          (launch) => launch.tempDirectory !== undefined && launch.args[0] === "acp",
-        );
+        const agentLaunches = h.launches.filter((launch) => launch.agent);
         expect(agentLaunches.map((launch) => launch.command)).toEqual([
           h.first.executablePath,
           h.second.executablePath,
@@ -466,8 +510,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
-          // [fork:privacy-hardening] Check the last ACP launch rather than a concurrent `agy -p /usage` probe.
-          expect(h.launches.filter((launch) => launch.args[0] === "acp").at(-1)?.args).toEqual([
+          expect(h.launches.at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
@@ -538,9 +581,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
 
         // Gemini Enterprise can strip the native MCP servers, and the documented `acp-mcp-call`
         // fallback reads these from the shell.
-        // [fork:privacy-hardening] Exclude `agy -p /usage` quota probe launches when asserting ACP launches.
         const agentLaunches = h.launches.filter(
-          (launch) => launch.command === h.first.executablePath && launch.args[0] === "acp",
+          (launch) => launch.command === h.first.executablePath,
         );
         expect(agentLaunches).toHaveLength(2);
         expect(agentLaunches[1]?.environment).toMatchObject({
